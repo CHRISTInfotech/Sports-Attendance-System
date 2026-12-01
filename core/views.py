@@ -810,7 +810,7 @@ def _management_bulk_workbook(kind):
     return workbook
 
 
-def build_sessions_bulk_upload_workbook():
+def build_sessions_bulk_upload_workbook(user=None):
     """Build a current, macro-free workbook with row-wise dependent lists."""
     workbook = Workbook()
     sheet = workbook.active
@@ -825,9 +825,14 @@ def build_sessions_bulk_upload_workbook():
         cell.fill = header_fill
         cell.alignment = Alignment(horizontal="center")
 
-    active_sports = list(Sport.objects.filter(is_active=True).order_by("name"))
+    team_options = Team.objects.filter(is_active=True, sport__is_active=True)
+    sport_options = Sport.objects.filter(is_active=True)
+    if user is not None and not is_admin_user(user):
+        team_options = team_options.filter(pk__in=trainer_assigned_teams(user))
+        sport_options = sport_options.filter(pk__in=team_options.values("sport_id"))
+    active_sports = list(sport_options.order_by("name"))
     active_teams = list(
-        Team.objects.filter(is_active=True, sport__is_active=True)
+        team_options
         .select_related("sport")
         .order_by("sport__name", "team_type", "name", "gender")
     )
@@ -1400,7 +1405,9 @@ def bulk_upload_sample(request, kind):
         messages.error(request, "Unknown bulk upload sample.")
         return redirect("dashboard")
     if kind == "sessions":
-        workbook = build_sessions_bulk_upload_workbook()
+        if not (is_admin_user(request.user) or role_for(request.user) in TRAINER_ROLES):
+            return HttpResponse(status=403)
+        workbook = build_sessions_bulk_upload_workbook(request.user)
     elif kind in {"teams", "students", "trainers"}:
         workbook = _management_bulk_workbook(kind)
     elif kind in {"sports", "venues", "schools"}:

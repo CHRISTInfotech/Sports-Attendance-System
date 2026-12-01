@@ -751,6 +751,34 @@ class TrainerStudentPermissionTests(TestCase):
         profile.save(update_fields=["role", "updated_at"])
         return user
 
+    def test_trainer_practice_download_is_scoped_and_upload_rechecks_assignments(self):
+        self.client.force_login(self.trainer)
+        url = reverse("bulk_upload_sample", args=["sessions"])
+        self.assertContains(self.client.get(reverse("sessions")), url)
+        response = self.client.get(url)
+        self.assertIn("sessions_bulk_upload_sample.xlsx", response["Content-Disposition"])
+        workbook = load_workbook(BytesIO(response.content))
+        sheet = workbook["Practice Sessions"]
+        self.assertEqual([cell.value for cell in sheet[1]], [cell.value for cell in build_sessions_bulk_upload_workbook().active[1]])
+        lookup_values = {cell.value for row in workbook["_Lookups"].iter_rows() for cell in row}
+        self.assertIn(self.sport.name, lookup_values)
+        self.assertIn(self.assigned_team.name, lookup_values)
+        self.assertNotIn(self.other_sport.name, lookup_values)
+        self.assertNotIn(self.other_team.name, lookup_values)
+
+        row = [cell.value for cell in sheet[2]]
+        row[:4] = [self.other_sport.name, self.other_team.get_team_type_display(), self.other_team.name, self.other_team.get_gender_display()]
+        sheet.append(row)
+        output = BytesIO()
+        workbook.save(output)
+        result = self.client.post(reverse("sessions"), {
+            "action": "bulk_upload",
+            "bulk_file": SimpleUploadedFile("practice.xlsx", output.getvalue()),
+        }, follow=True)
+        self.assertContains(result, "You cannot schedule for this team.")
+        self.assertTrue(Session.objects.filter(team=self.assigned_team).exists())
+        self.assertFalse(Session.objects.filter(team=self.other_team).exists())
+
     def test_trainer_sees_only_students_from_assigned_teams(self):
         self.client.force_login(self.trainer)
 
