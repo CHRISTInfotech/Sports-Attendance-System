@@ -179,6 +179,53 @@ class AdminStudentEntryTests(TestCase):
         self.assertEqual(self.client.get(reverse("schools")).context["active_school_count"], 0)
 
 
+class SportStudentRosterTests(TestCase):
+    def test_admin_roster_includes_both_registration_paths_without_duplicates(self):
+        sport = Sport.objects.create(name="Cricket")
+        other_sport = Sport.objects.create(name="Tennis")
+        team = Team.objects.create(sport=sport, name="University", gender=Team.TeamGender.MALE, team_type=Team.TeamType.UNIVERSITY)
+        assigned = User.objects.create_user("assigned")
+        direct = User.objects.create_user("direct")
+        unrelated = User.objects.create_user("unrelated")
+        Membership.objects.create(user=assigned, team=team)
+        StudentSport.objects.create(user=assigned, sport=sport)
+        StudentSport.objects.create(user=direct, sport=sport)
+        StudentSport.objects.create(user=unrelated, sport=other_sport)
+        url = reverse("sport_students", args=[sport.pk])
+        self.client.force_login(unrelated)
+        self.assertRedirects(self.client.get(url), reverse("dashboard"))
+        self.client.force_login(User.objects.create_superuser("sport-admin"))
+        self.assertContains(self.client.get(reverse("sports")), url)
+        response = self.client.get(url)
+        self.assertQuerySetEqual(response.context["students"], [assigned, direct])
+        self.assertContains(response, "Not assigned")
+
+
+class TeamLeaderEligibilityTests(TestCase):
+    def test_direct_registration_and_team_membership_supply_eligible_options(self):
+        from .forms import TeamForm
+
+        sport = Sport.objects.create(name="Cricket")
+        assigned_team = Team.objects.create(sport=sport, name="Existing", gender=Team.TeamGender.MALE, team_type=Team.TeamType.UNIVERSITY)
+        assigned = User.objects.create_user("assigned")
+        Membership.objects.create(user=assigned, team=assigned_team)
+        registered = User.objects.create_user("registered")
+        registered.profile.gender = "Male"
+        registered.profile.save(update_fields=["gender"])
+        StudentSport.objects.create(user=registered, sport=sport)
+        self.client.force_login(User.objects.create_superuser("team-admin"))
+        page = self.client.get(reverse("teams"))
+        for student in (assigned, registered):
+            self.assertContains(page, f'value="{student.pk}" data-sport-genders="{sport.pk}:MALE"', count=2)
+
+        data = {"sport": sport.pk, "gender": Team.TeamGender.MALE, "team_type": Team.TeamType.UNIVERSITY, "name": "New", "captain": registered.pk}
+        form = TeamForm(data)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertIn("captain", TeamForm({**data, "gender": Team.TeamGender.FEMALE}).errors)
+        form.save()
+        self.assertIn("captain", TeamForm({**data, "name": "Another"}).errors)
+
+
 class CatalogNameTests(TestCase):
     def test_invalid_bulk_row_reopens_upload_modal(self):
         self.client.force_login(User.objects.create_superuser("upload-admin"))

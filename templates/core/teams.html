@@ -77,8 +77,8 @@
           <div class="col-md-6"><label class="form-label">Team Name</label><input class="form-control" name="name" data-field="name" required></div>
           <div class="col-md-6"><label class="form-label">Team Type</label><select class="form-select" name="team_type" data-field="type" required><option value="" selected disabled>Select Team Type</option><option value="UNIVERSITY">University</option><option value="RESERVE">Reserve</option><option value="RECREATIONAL">Recreational</option></select></div>
           <div class="col-md-6"><label class="form-label">Male/Female Team</label><select class="form-select" name="gender" data-field="gender" required><option value="" selected disabled>Select Gender</option><option value="MALE">Male</option><option value="FEMALE">Female</option></select></div>
-          <div class="col-md-6"><label class="form-label">Captain</label><select class="form-select" name="captain" data-field="captain"><option value="">Select Captain</option>{% for item in users %}<option value="{{ item.pk }}" data-sports="{{ item.assigned_sport_ids_csv }}">{{ item.get_full_name|default:"Name not set" }}</option>{% endfor %}</select></div>
-          <div class="col-md-6"><label class="form-label">Vice Captain</label><select class="form-select" name="vice_captain" data-field="vice-captain"><option value="">Select Vice Captain</option>{% for item in users %}<option value="{{ item.pk }}" data-sports="{{ item.assigned_sport_ids_csv }}">{{ item.get_full_name|default:"Name not set" }}</option>{% endfor %}</select></div>
+          <div class="col-md-6"><label class="form-label">Captain</label><select class="form-select" name="captain" data-field="captain"><option value="">Select Captain</option>{% for item in users %}<option value="{{ item.pk }}" data-sport-genders="{{ item.leader_sport_genders }}">{{ item.get_full_name|default:"Name not set" }}</option>{% endfor %}</select></div>
+          <div class="col-md-6"><label class="form-label">Vice Captain</label><select class="form-select" name="vice_captain" data-field="vice-captain"><option value="">Select Vice Captain</option>{% for item in users %}<option value="{{ item.pk }}" data-sport-genders="{{ item.leader_sport_genders }}">{{ item.get_full_name|default:"Name not set" }}</option>{% endfor %}</select></div>
           <div class="col-md-6"><label class="form-label">Trainer</label><select class="form-select" name="coordinator" data-field="coordinator"><option value="">Select Trainer</option>{% for item in trainer_users %}<option value="{{ item.pk }}">{{ item.get_full_name|default:"Name not set" }}</option>{% endfor %}</select></div>
           <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_active" data-field="active" checked><label class="form-check-label">Active</label></div></div>
         </div>
@@ -185,13 +185,14 @@
 <script>
   function filterTeamLeaderOptions(modal) {
     const sportId = modal.querySelector('[data-field="sport"]')?.value || '';
+    const gender = modal.querySelector('[data-field="gender"]')?.value || '';
     ['captain', 'vice-captain'].forEach(fieldName => {
       const select = modal.querySelector(`[data-field="${fieldName}"]`);
       if (!select) return;
       Array.from(select.options).forEach(option => {
         if (!option.value) return;
-        const sportIds = (option.dataset.sports || '').split(',').filter(Boolean);
-        const isAllowed = !sportId || sportIds.includes(sportId);
+        const eligibility = (option.dataset.sportGenders || '').split(',');
+        const isAllowed = Boolean(sportId && gender && eligibility.includes(`${sportId}:${gender}`));
         option.hidden = !isAllowed;
         option.disabled = !isAllowed;
       });
@@ -214,8 +215,8 @@
     modal.querySelector('[data-field="active"]').checked = b?.dataset.active !== 'false';
     filterTeamLeaderOptions(modal);
   });
-  document.getElementById('teamModal')?.querySelector('[data-field="sport"]')?.addEventListener('change', event => {
-    filterTeamLeaderOptions(event.currentTarget.closest('#teamModal'));
+  document.getElementById('teamModal')?.querySelectorAll('[data-field="sport"], [data-field="gender"]').forEach(select => {
+    select.addEventListener('change', event => filterTeamLeaderOptions(event.currentTarget.closest('#teamModal')));
   });
   document.getElementById('teamConfirmModal')?.addEventListener('show.bs.modal', event => {
     const b = event.relatedTarget;

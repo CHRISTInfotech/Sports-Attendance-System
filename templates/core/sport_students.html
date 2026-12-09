@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ sport.name }} Students{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ sport.name }} Students</h1>
+  <a class="btn btn-outline-primary" href="{% url 'sports' %}"><i class="bi bi-arrow-left"></i> Sports</a>
+</div>
+<section class="panel">
+  <div class="table-responsive">
+    <table class="table align-middle data-table" data-default-page-size="100">
+      <thead><tr><th data-filter="false">Student</th><th>Email</th><th data-filter="false">Reg No</th><th>School</th><th>Department</th><th>Teams</th><th>Actions</th></tr></thead>
+      <tbody>
+        {% for student in students %}
+          <tr>
+            <td>{{ student.get_full_name|default:student.username }}</td>
+            <td>{{ student.email|default:"-" }}</td>
+            <td>{{ student.profile.register_no|default:"-" }}</td>
+            <td>{{ student.profile.school.name|default:"-" }}</td>
+            <td>{{ student.profile.department|default:"-" }}</td>
+            <td>{% for membership in student.sport_team_memberships %}{{ membership.team.name }}{% if not forloop.last %}, {% endif %}{% empty %}Not assigned{% endfor %}</td>
+            <td><a class="btn btn-sm btn-outline-primary" href="{% url 'member_detail' student.pk %}"><i class="bi bi-eye"></i> More Details</a></td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="7" class="empty-state">No students registered for this sport.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

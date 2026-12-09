@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models import Count, OuterRef, Prefetch, Q, Subquery
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.conf import settings
@@ -41,6 +41,7 @@ from .forms import (
     TeamForm,
     VenueForm,
     matching_catalog_name,
+    team_leader_sport_genders,
 )
 from .email_validation import validate_christ_email
 from .email_notifications import queue_notification_emails
@@ -1932,6 +1933,20 @@ def sports_list(request):
 
 @login_required
 @role_required(*ADMIN_ROLES)
+def sport_students(request, pk):
+    sport = get_object_or_404(Sport, pk=pk)
+    memberships = Membership.objects.filter(team__sport=sport, is_active=True).select_related("team")
+    registrations = StudentSport.objects.filter(sport=sport, is_active=True)
+    students = student_accounts().filter(
+        Q(pk__in=memberships.values("user_id")) | Q(pk__in=registrations.values("user_id"))
+    ).select_related("profile", "profile__school").prefetch_related(
+        Prefetch("memberships", queryset=memberships, to_attr="sport_team_memberships"),
+    ).order_by("first_name", "last_name", "username")
+    return render(request, "core/sport_students.html", {"sport": sport, "students": students})
+
+
+@login_required
+@role_required(*ADMIN_ROLES)
 def venues_list(request):
     invalid_modal = None
     if request.method == "POST":
@@ -2228,14 +2243,9 @@ def teams_list(request):
                 key=lambda student: (student.get_full_name() or student.email or student.username).lower(),
             )
     trainer_roles = [UserProfile.Role.TRAINER, UserProfile.Role.COORDINATOR]
-    users = User.objects.filter(is_active=True, profile__role__in=student_roles).prefetch_related("memberships__team").order_by("first_name", "last_name", "username")
+    users = User.objects.filter(is_active=True, is_superuser=False, profile__role__in=student_roles).select_related("profile").prefetch_related("memberships__team", "sport_associations").order_by("first_name", "last_name", "username")
     for student in users:
-        sport_ids = {
-            str(membership.team.sport_id)
-            for membership in student.memberships.all()
-            if membership.is_active
-        }
-        student.assigned_sport_ids_csv = ",".join(sorted(sport_ids))
+        student.leader_sport_genders = ",".join(f"{sport_id}:{gender}" for sport_id, gender in sorted(team_leader_sport_genders(student)))
     trainer_users = User.objects.filter(is_active=True, profile__role__in=trainer_roles).order_by("first_name", "last_name", "username")
     sports = Sport.objects.filter(is_active=True).order_by("name")
     return render(request, "core/teams.html", {
@@ -2322,7 +2332,7 @@ def members_list(request):
                     access_request.reviewed_by = request.user
                     access_request.reviewed_at = timezone.now()
                     access_request.save(update_fields=["status", "reviewed_by", "reviewed_at", "updated_at"])
-            message = "approved and added to Add Students" if action == "approve_request" else "rejected"
+            message = "approved" if action == "approve_request" else "rejected"
             messages.success(request, f"{access_request.email} {message}.")
             return redirect("members")
 

@@ -8,6 +8,7 @@ urlpatterns = [
     path("login/", views.login_page, name="login"),
     path("signup-request/", views.student_signup_request, name="student_signup_request"),
     path("sports/", views.sports_list, name="sports"),
+    path("sports/<int:pk>/students/", views.sport_students, name="sport_students"),
     path("venues/", views.venues_list, name="venues"),
     path("schools/", views.schools_list, name="schools"),
     path("bulk-upload/sample/<str:kind>/", views.bulk_upload_sample, name="bulk_upload_sample"),

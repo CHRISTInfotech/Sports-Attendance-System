@@ -159,6 +159,17 @@ class SchoolForm(CatalogForm):
         fields = ["name", "description", "is_active"]
 
 
+def team_leader_sport_genders(student):
+    gender = (student.profile.gender or "").strip().upper()
+    pairs = {
+        (membership.team.sport_id, gender or membership.team.gender)
+        for membership in student.memberships.all() if membership.is_active
+    }
+    if gender in Team.TeamGender.values:
+        pairs.update((registration.sport_id, gender) for registration in student.sport_associations.all() if registration.is_active)
+    return pairs
+
+
 class TeamForm(CatalogForm):
     class Meta:
         model = Team
@@ -168,7 +179,7 @@ class TeamForm(CatalogForm):
         super().__init__(*args, **kwargs)
         student_roles = [UserProfile.Role.MEMBER, UserProfile.Role.CAPTAIN, UserProfile.Role.VICE_CAPTAIN]
         trainer_roles = [UserProfile.Role.TRAINER, UserProfile.Role.COORDINATOR]
-        student_qs = User.objects.filter(is_active=True, profile__role__in=student_roles).order_by("first_name", "last_name", "email")
+        student_qs = User.objects.filter(is_active=True, is_superuser=False, profile__role__in=student_roles).order_by("first_name", "last_name", "email")
         trainer_qs = User.objects.filter(is_active=True, profile__role__in=trainer_roles).order_by("first_name", "last_name", "email")
         self.fields["captain"].queryset = student_qs
         self.fields["vice_captain"].queryset = student_qs
@@ -186,9 +197,9 @@ class TeamForm(CatalogForm):
             if not leader:
                 continue
             leader_name = leader.get_full_name() or leader.email or leader.username
-            if sport and not Membership.objects.filter(user=leader, team__sport=sport, is_active=True).exists():
+            if sport and gender and (sport.pk, gender) not in team_leader_sport_genders(leader):
                 label = "Captain" if field_name == "captain" else "Vice Captain"
-                self.add_error(field_name, f"{label} must be associated with the selected sport.")
+                self.add_error(field_name, f"{label} must be registered for the selected sport and gender.")
             if sport and gender:
                 same_group_memberships = Membership.objects.filter(
                     user=leader,

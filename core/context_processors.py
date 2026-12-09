@@ -42,6 +42,12 @@ def breadcrumbs(request):
         return {}
     if url_name == "dashboard":
         return {"breadcrumb_items": []}
+    if url_name == "sport_students":
+        return {"breadcrumb_items": [
+            {"label": "Dashboard", "url_name": "dashboard"},
+            {"label": "Sports", "url_name": "sports"},
+            {"label": "Sport Students"},
+        ]}
     if url_name in {"notifications", "user_management", "deactivated_users", "deleted_sessions", "deleted_meetings"}:
         return {"breadcrumb_items": [
             {"label": "Dashboard", "url_name": "dashboard"},

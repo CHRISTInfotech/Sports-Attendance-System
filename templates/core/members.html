@@ -341,8 +341,8 @@
     return new Set(Array.from(modal.querySelectorAll(`[data-field="${field}"]:checked`)).map(input => input.value));
   }
 
-  function syncParentChecksFromTeams(modal) {
-    const selectedSports = new Set();
+  function syncParentChecksFromTeams(modal, preserveSports = false) {
+    const selectedSports = preserveSports ? checkedValues(modal, 'sport-check') : new Set();
     const selectedTypes = new Set();
     modal.querySelectorAll('[data-field="team-check"]:checked').forEach(input => {
       const item = input.closest('.team-check-item');
@@ -470,7 +470,7 @@
             teamInput.disabled = false;
           }
         });
-        syncParentChecksFromTeams(modal);
+        syncParentChecksFromTeams(modal, isSport);
       }
       filterStudentTeams(modal);
     });
