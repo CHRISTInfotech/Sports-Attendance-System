@@ -56,12 +56,13 @@ class AdminStudentCreationTests(TestCase):
                     self.assertEqual(list(response.context["teams"]), [team])
                 else:
                     self.assertContains(response, "No active teams available.")
-                    self.assertNotContains(response, 'data-bs-target="#bulkUploadModal"')
+                    self.assertContains(response, 'data-bs-target="#bulkUploadModal"')
                     self.assertFalse(response.context["teams"])
                 email = f"student-{has_active_team}@christuniversity.in".lower()
                 response = self.client.post(reverse("members"), {
                     "action": "create", "student_name": "Test Student", "student_email": email,
-                    "teams": [team.pk] if has_active_team else [], "is_active": "on",
+                    "teams": [team.pk] if has_active_team else [], "sports": [sport.pk] if has_active_team else [],
+                    "team_types": [team.team_type] if has_active_team else [], "is_active": "on",
                 })
                 self.assertRedirects(response, reverse("members"))
                 student = User.objects.get(email=email)
@@ -71,6 +72,43 @@ class AdminStudentCreationTests(TestCase):
 class AdminStudentEntryTests(TestCase):
     def setUp(self):
         self.client.force_login(User.objects.create_superuser("entry-admin"))
+
+    def test_individual_and_bulk_save_sports_with_and_without_teams(self):
+        cricket = Sport.objects.create(name="Cricket")
+        chess = Sport.objects.create(name="Chess")
+        Team.objects.create(sport=cricket, name="University", team_type=Team.TeamType.UNIVERSITY, gender=Team.TeamGender.MALE)
+        url = reverse("members")
+        self.assertQuerySetEqual(self.client.get(url).context["sports"], [chess, cricket])
+        self.assertRedirects(self.client.post(url, {
+            "action": "create", "student_name": "Manual Student", "student_email": "manual@christuniversity.in",
+            "sports": [cricket.pk, chess.pk], "is_active": "on",
+        }), url)
+        workbook = _management_bulk_workbook("students")
+        lookup = workbook["_Lookups"]
+        self.assertTrue(any(cell.value == "Chess" for row in lookup for cell in row))
+        sheet = workbook.active
+        for index, sport in enumerate((cricket, chess), start=2):
+            sheet.cell(index, 1, "Bulk Student")
+            sheet.cell(index, 2, f"bulk{index}@christuniversity.in")
+            sheet.cell(index, 7, sport.name)
+        output = BytesIO()
+        workbook.save(output)
+        output.seek(0)
+        created, errors = import_students_from_file(output)
+        self.assertEqual((created, errors), (2, []))
+        self.assertEqual(StudentSport.objects.filter(is_active=True).count(), 4)
+        self.assertFalse(Membership.objects.exists())
+
+    def test_individual_rejects_team_from_another_sport_without_creating_account(self):
+        cricket = Sport.objects.create(name="Cricket")
+        chess = Sport.objects.create(name="Chess")
+        team = Team.objects.create(sport=cricket, name="University", team_type=Team.TeamType.UNIVERSITY, gender=Team.TeamGender.MALE)
+        response = self.client.post(reverse("members"), {
+            "action": "create", "student_name": "Mismatch", "student_email": "mismatch@christuniversity.in",
+            "sports": [chess.pk], "teams": [team.pk], "team_types": [team.team_type], "is_active": "on",
+        }, follow=True)
+        self.assertContains(response, "Each selected team must match a selected sport and team type.")
+        self.assertFalse(User.objects.filter(email="mismatch@christuniversity.in").exists())
 
     def test_edit_trainer_exposes_saved_registration_number(self):
         trainer = User.objects.create_user("trainer", "trainer@christuniversity.in", first_name="Test Trainer")
@@ -130,7 +168,8 @@ class AdminStudentEntryTests(TestCase):
         self.assertContains(self.client.get(url), team.name)
         self.assertRedirects(self.client.post(url, {
             "action": "create", "student_name": "Team Student",
-            "student_email": "team@christuniversity.in", "teams": [team.pk], "is_active": "on",
+            "student_email": "team@christuniversity.in", "teams": [team.pk], "sports": [sport.pk],
+            "team_types": [team.team_type], "is_active": "on",
         }), url)
         self.assertTrue(Membership.objects.filter(team=team, user__email="team@christuniversity.in").exists())
         sport.is_active = False

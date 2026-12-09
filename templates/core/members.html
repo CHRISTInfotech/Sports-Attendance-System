@@ -140,18 +140,21 @@
           <div class="col-md-6"><label class="form-label">Department</label><input class="form-control" name="department" data-field="department"></div>
           <div class="col-md-6"><label class="form-label">Gender</label><select class="form-select" name="gender" data-field="gender"><option value="">Select Gender</option><option value="Male">Male</option><option value="Female">Female</option></select></div>
           <div class="col-md-6">
-            <label class="form-label">Sports</label>
-            <div class="membership-select-list" data-field="sport-list">
-              {% for sport in sports %}
-                <label class="membership-select-item">
-                  <input class="form-check-input" type="checkbox" name="sports" value="{{ sport.pk }}" data-field="sport-check">
-                  <span>{{ sport.name }}</span>
-                  <i class="bi bi-check-lg"></i>
-                </label>
-              {% empty %}
-                <p class="text-muted mb-0">No sports available.</p>
-              {% endfor %}
+            <label class="form-label" for="studentSportsToggle">Sports</label>
+            <div class="dropdown">
+              <button id="studentSportsToggle" class="form-select text-start" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">Select Sports</button>
+              <div class="dropdown-menu w-100 p-2" style="max-height: 14rem; overflow-y: auto;" data-field="sport-list">
+                {% for sport in sports %}
+                  <label class="d-flex align-items-center gap-2 px-2 py-1 text-break">
+                    <input class="form-check-input mt-0 flex-shrink-0" type="checkbox" name="sports" value="{{ sport.pk }}" data-field="sport-check" data-sport-name="{{ sport.name }}">
+                    <span>{{ sport.name }}</span>
+                  </label>
+                {% empty %}
+                  <p class="text-muted mb-0 px-2">No sports available.</p>
+                {% endfor %}
+              </div>
             </div>
+            <div class="d-flex flex-wrap gap-2 mt-2 d-none" data-field="sport-chips" aria-label="Selected sports"></div>
           </div>
           <div class="col-md-6">
             <label class="form-label">Team Types</label>
@@ -370,6 +373,31 @@
     });
   }
 
+  function renderSportChips(modal) {
+    const chips = modal.querySelector('[data-field="sport-chips"]');
+    const selected = modal.querySelectorAll('[data-field="sport-check"]:checked');
+    chips.replaceChildren();
+    chips.classList.toggle('d-none', !selected.length);
+    selected.forEach(input => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'badge text-bg-light border d-inline-flex align-items-center gap-2 text-wrap text-break text-start mw-100';
+      chip.setAttribute('aria-label', `Remove ${input.dataset.sportName}`);
+      const name = document.createElement('span');
+      name.textContent = input.dataset.sportName;
+      const icon = document.createElement('i');
+      icon.className = 'bi bi-x-lg';
+      icon.setAttribute('aria-hidden', 'true');
+      chip.append(name, icon);
+      chip.addEventListener('click', () => {
+        input.checked = false;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        modal.querySelector('#studentSportsToggle').focus();
+      });
+      chips.appendChild(chip);
+    });
+  }
+
   function filterStudentTeams(modal) {
     const sports = checkedValues(modal, 'sport-check');
     const teamTypes = checkedValues(modal, 'team-type-check');
@@ -378,6 +406,7 @@
       item.classList.toggle('d-none', !isVisible);
     });
     syncTeamCategoryRestrictions(modal);
+    renderSportChips(modal);
   }
 
   function syncAssignedSelections(modal, assignedSports, assignedTeamTypes, assignedTeams) {

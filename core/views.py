@@ -1586,9 +1586,12 @@ def import_students_from_file(uploaded_file, user=None):
         team_type = str(row.get("team_type") or "").strip()
         team_name = str(row.get("team") or row.get("team_name") or "").strip()
         gender = str(row.get("gender") or "").strip()
-        hierarchy_values = [sport_name, team_type, team_name]
+        sport = matching_catalog_name(Sport.objects.filter(is_active=True), sport_name).first() if sport_name else None
+        if sport_name and not sport:
+            errors.append(f"Row {index}: Sport '{sport_name}' was not found or is inactive.")
+            continue
         team = None
-        if any(hierarchy_values):
+        if team_name:
             hierarchy_missing = [label for value, label in zip(
                 [sport_name, team_type, team_name, gender],
                 ["Sport", "Team Type", "Team", "Gender"],
@@ -1636,6 +1639,8 @@ def import_students_from_file(uploaded_file, user=None):
                     notify_team_membership_change(user, [student], team, "activated")
                 elif was_active and not new_active:
                     notify_team_membership_change(user, [student], team, "deactivated")
+            elif sport:
+                StudentSport.objects.update_or_create(user=student, sport=sport, defaults={"is_active": new_active})
             created += 1
         except ValueError as exc:
             errors.append(f"Row {index}: {exc}")
@@ -2377,23 +2382,30 @@ def members_list(request):
                         selected_team_ids = [fallback_team]
                     allowed_team_ids = set(allowed_teams.values_list("pk", flat=True))
                     selected_team_ids = {int(team_id) for team_id in selected_team_ids if str(team_id).isdigit()}
-                    if selected_sport_ids:
-                        selected_team_ids = set(
-                            Team.objects.filter(pk__in=selected_team_ids, sport_id__in=selected_sport_ids).values_list("pk", flat=True)
-                        )
-                    if selected_team_types:
-                        selected_team_ids = set(
-                            Team.objects.filter(pk__in=selected_team_ids, team_type__in=selected_team_types).values_list("pk", flat=True)
-                        )
+                    selected_sport_ids.update(parse_int_ids([request.POST.get("sport")]))
+                    if request.POST.get("team_type") in valid_team_types:
+                        selected_team_types.add(request.POST["team_type"])
+                    active_sports = Sport.objects.filter(is_active=True, pk__in=selected_sport_ids)
+                    if active_sports.count() != len(selected_sport_ids):
+                        raise ValueError("Select active sports only.")
                     if selected_team_ids and not selected_team_ids.issubset(allowed_team_ids):
-                        messages.error(request, "You cannot assign students to one or more selected teams.")
-                        return redirect("members")
+                        raise ValueError("You cannot assign students to one or more selected teams.")
+                    if selected_team_ids and Team.objects.filter(
+                        pk__in=selected_team_ids, sport_id__in=selected_sport_ids, team_type__in=selected_team_types,
+                        sport__is_active=True,
+                    ).count() != len(selected_team_ids):
+                        raise ValueError("Each selected team must match a selected sport and team type.")
+                    if is_admin_user(request.user):
+                        team_sport_ids = Team.objects.filter(pk__in=selected_team_ids).values("sport_id")
+                        for sport in active_sports.exclude(pk__in=team_sport_ids):
+                            StudentSport.objects.update_or_create(
+                                user=student, sport=sport, defaults={"is_active": request.POST.get("is_active") == "on"},
+                            )
                     if selected_team_ids:
                         selected_teams = Team.objects.filter(pk__in=selected_team_ids).select_related("sport")
                         conflict = validate_student_team_memberships(student, selected_teams, replace_team_ids=allowed_team_ids)
                         if conflict:
-                            messages.error(request, conflict)
-                            return redirect("members")
+                            raise ValueError(conflict)
                         active_value = request.POST.get("is_active") == "on"
                         for selected_team in selected_teams:
                             selected_membership, _ = Membership.objects.get_or_create(user=student, team=selected_team)
@@ -2403,8 +2415,7 @@ def members_list(request):
                         messages.success(request, "Student saved and team assignments updated successfully.")
                     else:
                         if not is_admin_user(request.user):
-                            messages.error(request, "Team is required for trainer student access.")
-                            return redirect("members")
+                            raise ValueError("Team is required for trainer student access.")
                         if action == "update":
                             Membership.objects.filter(user=student, team_id__in=allowed_team_ids).delete()
                         messages.success(request, "Student saved. Team can be assigned later.")
@@ -2550,7 +2561,9 @@ def members_list(request):
             student_rows.append({"membership": None, "user": student, "team": None, "account_status": account_status, "is_readonly": account_status == UserProfile.AccountStatus.DEACTIVATED, "is_active": account_status == UserProfile.AccountStatus.ACTIVE, "assigned_team_ids": "", "assigned_team_labels": "", "assigned_sport_ids": ",".join(sorted(assigned_sport_ids_by_user.get(student.pk, set()))), "assigned_sport_labels": ", ".join(sorted(assigned_sport_labels_by_user.get(student.pk, set()))), "assigned_team_types": "", "assigned_team_type_labels": ""})
     student_rows.sort(key=lambda row: (row["account_status"] == UserProfile.AccountStatus.DEACTIVATED, (row["user"].get_full_name() or row["user"].email or row["user"].username).lower()))
     teams = allowed_teams.select_related("sport").order_by("sport__name", "name")
-    sports = Sport.objects.filter(teams__in=allowed_teams, is_active=True).distinct().order_by("name")
+    sports = Sport.objects.filter(is_active=True).order_by("name")
+    if not is_admin_user(request.user):
+        sports = sports.filter(teams__in=allowed_teams).distinct()
     schools = School.objects.filter(is_active=True).order_by("name")
     student_stats = {
         "total": len(student_rows),
