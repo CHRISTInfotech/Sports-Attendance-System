@@ -989,6 +989,59 @@ class TrainerStudentPermissionTests(TestCase):
         self.assertContains(response, "100.0%")
         self.assertNotContains(response, "Other practice")
 
+    def test_attendance_detail_provides_all_records_to_printable_table(self):
+        session = Session.objects.create(
+            team=self.assigned_team, title="Print Practice", start_at=timezone.now(),
+            end_at=timezone.now(), venue="Ground A", scheduled_by=self.trainer,
+        )
+        for index in range(13):
+            member = User.objects.create_user(f"print-student-{index}")
+            AttendanceRecord.objects.create(
+                session=session, member=member, marked_by=self.trainer,
+                status=AttendanceRecord.Status.PRESENT if index < 12 else AttendanceRecord.Status.ABSENT,
+            )
+        self.client.force_login(self.trainer)
+        response = self.client.get(reverse("attendance_detail", args=[session.pk]))
+        self.assertContains(response, "data-print-filtered-rows")
+        self.assertEqual(len(response.context["records"]), 13)
+        self.assertContains(response, "print-student-12")
+
+        excel_url = reverse("attendance_detail_export", args=[session.pk, "excel"])
+        full_export = self.client.get(excel_url)
+        rows = list(load_workbook(BytesIO(full_export.content)).active.values)
+        self.assertIn(("Member", "Status", "Marked By", "Remarks", "Reason"), rows)
+        self.assertEqual(sum(str(row[0]).startswith("print-student-") for row in rows), 13)
+        present_ids = session.attendance_records.filter(status=AttendanceRecord.Status.PRESENT).values_list("pk", flat=True)
+        selected = {"record_ids": ",".join(map(str, present_ids))}
+        filtered_export = self.client.post(excel_url, selected)
+        filtered_rows = list(load_workbook(BytesIO(filtered_export.content)).active.values)
+        self.assertEqual(sum(str(row[0]).startswith("print-student-") for row in filtered_rows), 12)
+        self.assertNotIn("print-student-12", [row[0] for row in filtered_rows])
+        pdf = self.client.post(reverse("attendance_detail_export", args=[session.pk, "pdf"]), selected)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF-"))
+
+    def test_attendance_reason_only_edit_persists_and_prefills(self):
+        admin = User.objects.create_superuser("attendance-admin")
+        session = Session.objects.create(
+            team=self.assigned_team, title="Reason Practice", start_at=timezone.now(),
+            end_at=timezone.now(), venue="Ground A", scheduled_by=self.trainer,
+        )
+        record = AttendanceRecord.objects.create(
+            session=session, member=self.assigned_student, marked_by=self.trainer,
+            status=AttendanceRecord.Status.PRESENT,
+        )
+        self.client.force_login(admin)
+        url = reverse("edit_attendance", args=[record.pk])
+        detail_url = reverse("attendance_detail", args=[session.pk])
+        response = self.client.post(url, {
+            "status": record.status, "remarks": "Unchanged status", "reason": "Verified with the trainer",
+        }, follow=True)
+        self.assertRedirects(response, detail_url)
+        self.assertEqual(record.edit_logs.get().reason, "Verified with the trainer")
+        self.assertContains(self.client.get(detail_url), "Verified with the trainer")
+        self.assertEqual(self.client.get(url).context["form"]["reason"].value(), "Verified with the trainer")
+
     def test_trainer_can_submit_attendance_for_assigned_team_session(self):
         session = Session.objects.create(
             team=self.assigned_team,

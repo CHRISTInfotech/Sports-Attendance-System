@@ -2140,6 +2140,29 @@ body.modal-open {
     padding: 6px 8px !important;
   }
 
+  .attendance-print-area .table-pagination {
+    display: none !important;
+  }
+
+  .attendance-print-area table[data-print-filtered-rows] tbody tr.print-filter-match {
+    display: table-row !important;
+  }
+
+  .attendance-print-area .data-table thead {
+    display: table-header-group !important;
+  }
+
+  .attendance-print-area .data-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .attendance-print-area .data-table th,
+  .attendance-print-area .data-table td {
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
   .attendance-print-area .data-table thead th,
   .report-sheet .data-table thead th {
     background: #eeeeee !important;

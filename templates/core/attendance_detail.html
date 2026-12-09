@@ -18,10 +18,12 @@
       <button class="btn btn-outline-primary dropdown-toggle" type="button" data-bs-toggle="dropdown">
         <i class="bi bi-download"></i> Export
       </button>
-      <ul class="dropdown-menu dropdown-menu-end">
-        <li><a class="dropdown-item" href="{% url 'attendance_detail_export' session.pk 'pdf' %}"><i class="bi bi-filetype-pdf"></i> PDF</a></li>
-        <li><a class="dropdown-item" href="{% url 'attendance_detail_export' session.pk 'excel' %}"><i class="bi bi-file-earmark-excel"></i> Excel</a></li>
-      </ul>
+      <form id="attendanceExportForm" class="dropdown-menu dropdown-menu-end" method="post" action="{% url 'attendance_detail_export' session.pk 'excel' %}">
+        {% csrf_token %}
+        <input type="hidden" name="record_ids">
+        <button type="submit" class="dropdown-item" formaction="{% url 'attendance_detail_export' session.pk 'pdf' %}"><i class="bi bi-filetype-pdf"></i> PDF</button>
+        <button type="submit" class="dropdown-item"><i class="bi bi-file-earmark-excel"></i> Excel</button>
+      </form>
     </div>
     <button class="btn btn-outline-secondary" type="button" onclick="window.print()"><i class="bi bi-printer"></i> Print</button>
   </div>
@@ -39,12 +41,20 @@
 </section>
 <section class="panel">
   <div class="section-title"><h2>Attendance List</h2></div>
-  <div class="table-responsive"><table class="table align-middle data-table">
-    <thead><tr><th>Member</th><th>Status</th><th>Marked By</th><th>Remarks</th><th class="no-print"></th></tr></thead>
+  <div class="table-responsive"><table class="table align-middle data-table" data-print-filtered-rows>
+    <thead><tr><th>Member</th><th>Status</th><th>Marked By</th><th>Remarks</th><th data-filter="false">Reason</th><th class="no-print"></th></tr></thead>
     <tbody>{% for record in records %}
-      <tr><td><strong>{{ record.member.get_full_name|default:record.member.username }}</strong></td><td>{% include "partials/attendance_badge.html" with status=record.status label=record.get_status_display %}</td><td>{% if record.marked_by %}{{ record.marked_by_display }}{% else %}-{% endif %}</td><td>{{ record.remarks }}</td><td class="text-end no-print">{% if user.is_superuser or user.profile.role == 'SUPER_ADMIN' or user.profile.role == 'SUB_ADMIN' %}<a class="btn btn-sm btn-outline-primary" href="{% url 'edit_attendance' record.pk %}">Edit</a>{% endif %}</td></tr>
-    {% empty %}<tr><td colspan="5" class="text-muted">No attendance records.</td></tr>{% endfor %}</tbody>
+      <tr data-attendance-record-id="{{ record.pk }}"><td><strong>{{ record.member.get_full_name|default:record.member.username }}</strong></td><td>{% include "partials/attendance_badge.html" with status=record.status label=record.get_status_display %}</td><td>{% if record.marked_by %}{{ record.marked_by_display }}{% else %}-{% endif %}</td><td>{{ record.remarks }}</td><td>{{ record.edit_reason|default:"-" }}</td><td class="text-end no-print">{% if user.is_superuser or user.profile.role == 'SUPER_ADMIN' or user.profile.role == 'SUB_ADMIN' %}<a class="btn btn-sm btn-outline-primary" href="{% url 'edit_attendance' record.pk %}">Edit</a>{% endif %}</td></tr>
+    {% empty %}<tr><td colspan="6" class="text-muted">No attendance records.</td></tr>{% endfor %}</tbody>
   </table></div>
 </section>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+  document.getElementById('attendanceExportForm').addEventListener('submit', event => {
+    const rows = document.querySelectorAll('tr.print-filter-match[data-attendance-record-id]');
+    event.currentTarget.elements.record_ids.value = Array.from(rows, row => row.dataset.attendanceRecordId).join(',');
+  });
+</script>
 {% endblock %}

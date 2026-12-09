@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.conf import settings
@@ -3696,36 +3696,108 @@ def take_attendance(request, pk):
     return render(request, "core/take_attendance.html", {"session": session, "members": members, "statuses": AttendanceRecord.Status.choices, "can_cancel_lock": can_take_attendance(request.user, session)})
 
 
+def with_attendance_reason(records):
+    latest_edit = AttendanceEditLog.objects.filter(attendance_record_id=OuterRef("pk")).order_by("-edited_at", "-pk")
+    return records.annotate(edit_reason=Subquery(latest_edit.values("reason")[:1]))
+
+
 @login_required
 def attendance_detail(request, pk, export_type=None):
     session = get_object_or_404(visible_sessions(request.user), pk=pk)
-    records = list(session.attendance_records.select_related("member", "marked_by"))
+    records = with_attendance_reason(session.attendance_records.select_related("member", "marked_by"))
+    if export_type in {"excel", "pdf"} and request.method == "POST":
+        selected = set(parse_int_ids(request.POST.get("record_ids", "").split(",")))
+        records = records.filter(pk__in=selected)
+    records = list(records)
     session.submitted_by_display = session.submitted_by.get_full_name() if session.submitted_by and session.submitted_by.get_full_name() else "Name not set"
     for record in records:
         record.marked_by_display = record.marked_by.get_full_name() if record.marked_by and record.marked_by.get_full_name() else "Name not set"
-    if export_type == "excel":
-        return export_excel(records)
-    if export_type == "pdf":
-        return export_pdf(records)
+    if export_type in {"excel", "pdf"}:
+        return export_session_attendance(session, records, export_type)
     return render(request, "core/attendance_detail.html", {"session": session, "records": records})
+
+
+def export_session_attendance(session, records, export_type):
+    title = session.title or "Practice session"
+    details = [
+        ("Date", session.date_range_display),
+        ("Time", session.time_range_display),
+        ("Schedule", session.get_schedule_slot_display()),
+        ("Sport", session.team.sport.name),
+        ("Team", f"{session.team.get_gender_display()} {session.team.name}"),
+        ("Venue", session.venue),
+    ]
+    headers = ["Member", "Status", "Marked By", "Remarks", "Reason"]
+    rows = [[
+        record.member.get_full_name() or record.member.username,
+        record.get_status_display(), record.marked_by_display if record.marked_by_id else "-",
+        record.remarks or "", record.edit_reason or "",
+    ] for record in records]
+    output = BytesIO()
+    if export_type == "excel":
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Attendance"
+        for values in [[title], *details, [], headers, *rows]:
+            sheet.append(values)
+            for cell in sheet[sheet.max_row]:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+        header_row = len(details) + 3
+        for cell in sheet[header_row]:
+            cell.fill = PatternFill("solid", fgColor="003366")
+            cell.font = Font(bold=True, color="FFFFFF")
+        for column, width in zip("ABCDE", [28, 32, 28, 52, 42]):
+            sheet.column_dimensions[column].width = width
+        sheet.freeze_panes = f"A{header_row + 1}"
+        workbook.save(output)
+        mime, extension = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"
+    else:
+        styles = getSampleStyleSheet()
+        body = styles["BodyText"]
+        document = SimpleDocTemplate(output, pagesize=landscape(A4), leftMargin=30, rightMargin=30)
+        table = Table(
+            [[Paragraph(escape(str(value)), body) for value in row] for row in [headers, *rows]],
+            colWidths=[150, 85, 130, 200, 200], repeatRows=1, splitInRow=1,
+        )
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E7EBF1")),
+            ("GRID", (0, 0), (-1, -1), .35, colors.HexColor("#C9D3DF")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        document.build([
+            Paragraph(escape(title), styles["Title"]),
+            Paragraph(" | ".join(escape(f"{label}: {value}") for label, value in details), body),
+            table,
+        ])
+        mime, extension = "application/pdf", "pdf"
+    response = HttpResponse(output.getvalue(), content_type=mime)
+    response["Content-Disposition"] = f'attachment; filename="attendance-{session.pk}.{extension}"'
+    return response
 
 
 @login_required
 @role_required(*ADMIN_ROLES)
 def edit_attendance(request, pk):
-    record = get_object_or_404(AttendanceRecord.objects.select_related("member", "session"), pk=pk)
+    record = get_object_or_404(with_attendance_reason(AttendanceRecord.objects.select_related("member", "session")), pk=pk)
     old_status = record.status
-    form = AttendanceEditForm(request.POST or None, instance=record)
+    previous_reason = record.edit_reason or ""
+    if previous_reason == "No reason provided":
+        previous_reason = ""
+    form = AttendanceEditForm(request.POST or None, instance=record, initial={"reason": previous_reason})
     if request.method == "POST" and form.is_valid():
-        updated = form.save()
-        if old_status != updated.status:
-            AttendanceEditLog.objects.create(
-                attendance_record=updated,
-                edited_by=request.user,
-                old_status=old_status,
-                new_status=updated.status,
-                reason=form.cleaned_data.get("reason") or "No reason provided",
-            )
+        reason = form.cleaned_data["reason"]
+        with transaction.atomic():
+            updated = form.save()
+            if old_status != updated.status or previous_reason != reason:
+                AttendanceEditLog.objects.create(
+                    attendance_record=updated,
+                    edited_by=request.user,
+                    old_status=old_status,
+                    new_status=updated.status,
+                    reason=reason,
+                )
         messages.success(request, "Attendance updated with audit history.")
         return redirect("attendance_detail", pk=record.session.pk)
     student_name = record.member.get_full_name() or record.member.email or record.member.username
